@@ -2,11 +2,14 @@ import argparse
 import sys
 
 from . import config
-from .providers import ProviderError, ask_anthropic
+from .providers import PROVIDERS, Declined, ProviderError
 
 
 def cmd_ask(args):
-    print(ask_anthropic([{"role": "user", "content": args.prompt}]))
+    provider = PROVIDERS[args.provider or "anthropic"]
+    reply = provider.ask([{"role": "user", "content": args.prompt}], args.model)
+    print(reply.text)
+    print(f"[{reply.provider} · {reply.model}]", file=sys.stderr)
 
 
 def build_parser():
@@ -15,16 +18,24 @@ def build_parser():
 
     ask = commands.add_parser("ask", help="ask one question")
     ask.add_argument("prompt")
+    ask.add_argument("-p", "--provider", choices=PROVIDERS)
+    ask.add_argument("-m", "--model", help="model name (needs --provider)")
     ask.set_defaults(run=cmd_ask)
     return parser
 
 
 def main():
-    args = build_parser().parse_args()
+    # Windows consoles often default to a codepage that can't print every reply
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.model and not args.provider:
+        parser.error("--model needs --provider, since model names differ per provider")
     config.load()
     try:
         args.run(args)
-    except ProviderError as e:
+    except (ProviderError, Declined) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
