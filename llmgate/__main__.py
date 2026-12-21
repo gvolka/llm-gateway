@@ -5,10 +5,48 @@ from . import config, gateway
 from .providers import PROVIDERS, Declined, ProviderError
 
 
+def show(reply):
+    print(reply.text, flush=True)
+    note = " · cut off at the length limit" if reply.truncated else ""
+    print(f"[{reply.provider} · {reply.model}{note}]", file=sys.stderr)
+
+
 def cmd_ask(args):
-    reply = gateway.send([{"role": "user", "content": args.prompt}], args.provider, args.model)
-    print(reply.text)
-    print(f"[{reply.provider} · {reply.model}]", file=sys.stderr)
+    parts = [args.prompt or ""]
+    if not sys.stdin.isatty():
+        parts.append(sys.stdin.read())
+    prompt = "\n\n".join(p.strip() for p in parts if p.strip())
+    if not prompt:
+        raise ProviderError("nothing to ask, pass a prompt or pipe some text in")
+    show(gateway.send([{"role": "user", "content": prompt}], args.provider, args.model))
+
+
+def cmd_chat(args):
+    print("Type a message. /reset starts over, /exit quits.")
+    history = []
+    while True:
+        try:
+            text = input("> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if text == "/exit":
+            return
+        if text == "/reset":
+            history = []
+            print("Started over.")
+            continue
+        if not text:
+            continue
+        turn = history + [{"role": "user", "content": text}]
+        try:
+            reply = gateway.send(turn, args.provider, args.model)
+        except (ProviderError, Declined) as e:
+            # Keep the session alive, and leave the failed message out of the history
+            print(f"error: {e}", file=sys.stderr)
+            continue
+        history = turn + [{"role": "assistant", "content": reply.text}]
+        show(reply)
 
 
 def cmd_providers(args):
@@ -22,10 +60,15 @@ def build_parser():
     commands = parser.add_subparsers(dest="command", required=True)
 
     ask = commands.add_parser("ask", help="ask one question")
-    ask.add_argument("prompt")
-    ask.add_argument("-p", "--provider", choices=PROVIDERS, help="use only this provider, no fallbacks")
-    ask.add_argument("-m", "--model", help="model name (needs --provider)")
+    ask.add_argument("prompt", nargs="?", help="the question, piped text is added after it")
     ask.set_defaults(run=cmd_ask)
+
+    chat = commands.add_parser("chat", help="talk back and forth")
+    chat.set_defaults(run=cmd_chat)
+
+    for command in (ask, chat):
+        command.add_argument("-p", "--provider", choices=PROVIDERS, help="use only this provider, no fallbacks")
+        command.add_argument("-m", "--model", help="model name (needs --provider)")
 
     providers = commands.add_parser("providers", help="show the fallback order and which keys are set")
     providers.set_defaults(run=cmd_providers)
@@ -36,6 +79,8 @@ def main():
     # Windows consoles often default to a codepage that can't print every reply
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
+    if not sys.stdin.isatty():
+        sys.stdin.reconfigure(encoding="utf-8-sig", errors="replace")
     parser = build_parser()
     args = parser.parse_args()
     if getattr(args, "model", None) and not args.provider:
@@ -46,6 +91,8 @@ def main():
     except (ProviderError, Declined) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        return 130
     return 0
 
 

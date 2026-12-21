@@ -8,6 +8,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
+from llmgate import __main__ as cli
 from llmgate import gateway
 from llmgate.providers import Declined, ProviderError
 
@@ -136,6 +137,26 @@ class FallbackTests(GatewayCase):
         self.setenv(ANTHROPIC_API_KEY="", OPENAI_API_KEY="")
         with self.assertRaisesRegex(ProviderError, "no API keys"):
             self.send()
+
+
+class ChatTests(GatewayCase):
+    def chat(self, *lines):
+        args = mock.Mock(provider=None, model=None)
+        with mock.patch("builtins.input", side_effect=[*lines, EOFError]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            cli.cmd_chat(args)
+        return [[m["content"] for m in body["messages"]] for _, body in FakeAPI.calls]
+
+    def test_remembers_the_conversation(self):
+        self.assertEqual(self.chat("one", "two"), [["one"], ["one", "from anthropic", "two"]])
+
+    def test_reset_forgets(self):
+        self.assertEqual(self.chat("one", "/reset", "two"), [["one"], ["two"]])
+
+    def test_failed_message_is_left_out(self):
+        self.setenv(LLMGATE_ORDER="anthropic")
+        FakeAPI.statuses = {"anthropic": [401, 200]}
+        self.assertEqual(self.chat("one", "two"), [["one"], ["two"]])
 
 
 if __name__ == "__main__":
