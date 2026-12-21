@@ -1,0 +1,126 @@
+"""Runs the gateway against a fake local server, so no keys or network needed."""
+import contextlib
+import io
+import json
+import os
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+from llmgate import gateway
+from llmgate.providers import Declined, ProviderError
+
+
+class FakeAPI(BaseHTTPRequestHandler):
+    statuses = {}  # provider -> list of HTTP statuses to return, last one repeats
+    stop_reason = "end_turn"
+    calls = []
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        name = "anthropic" if "/messages" in self.path else "openai"
+        FakeAPI.calls.append((name, body))
+        queue = self.statuses.get(name, [200])
+        status = queue.pop(0) if len(queue) > 1 else queue[0]
+        if status != 200:
+            reply = {"error": {"type": "error", "message": "fake failure"}}
+        elif name == "anthropic":
+            reply = {
+                "id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
+                "content": [{"type": "text", "text": "from anthropic"}],
+                "stop_reason": self.stop_reason, "stop_sequence": None,
+                "usage": {"input_tokens": 3, "output_tokens": 5},
+            }
+        else:
+            reply = {
+                "id": "c_1", "object": "chat.completion", "created": 0, "model": body["model"],
+                "choices": [{"index": 0, "finish_reason": "stop",
+                             "message": {"role": "assistant", "content": "from openai"}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8},
+            }
+        data = json.dumps(reply).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+class GatewayCase(unittest.TestCase):
+    def setUp(self):
+        FakeAPI.statuses, FakeAPI.calls, FakeAPI.stop_reason = {}, [], "end_turn"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FakeAPI)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}"
+        self.setenv(
+            ANTHROPIC_API_KEY="test", OPENAI_API_KEY="test", OPENROUTER_API_KEY="your-key-here",
+            ANTHROPIC_BASE_URL=url, OPENAI_BASE_URL=f"{url}/v1", LLMGATE_ORDER="",
+        )
+
+    def setenv(self, **values):
+        patch = mock.patch.dict(os.environ, values)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def send(self, **kwargs):
+        with contextlib.redirect_stderr(io.StringIO()):
+            return gateway.send([{"role": "user", "content": "hi"}], **kwargs)
+
+    def called(self):
+        return [name for name, _ in FakeAPI.calls]
+
+
+class FallbackTests(GatewayCase):
+    def test_first_provider_answers(self):
+        self.assertEqual(self.send().text, "from anthropic")
+        self.assertEqual(self.called(), ["anthropic"])
+
+    def test_falls_back_when_first_fails(self):
+        FakeAPI.statuses = {"anthropic": [401]}
+        self.assertEqual(self.send().text, "from openai")
+
+    def test_placeholder_key_is_skipped(self):
+        self.setenv(ANTHROPIC_API_KEY="your-key-here")
+        self.assertEqual(self.send().text, "from openai")
+        self.assertEqual(self.called(), ["openai"])
+
+    def test_order_can_be_changed(self):
+        self.setenv(LLMGATE_ORDER="openai,anthropic")
+        self.assertEqual(self.send().provider, "openai")
+
+    def test_unknown_name_in_order(self):
+        self.setenv(LLMGATE_ORDER="nope")
+        with self.assertRaisesRegex(ProviderError, "nope"):
+            self.send()
+
+    def test_named_provider_does_not_fall_back(self):
+        FakeAPI.statuses = {"anthropic": [401]}
+        with self.assertRaises(ProviderError):
+            self.send(provider="anthropic")
+        self.assertEqual(self.called(), ["anthropic"])
+
+    def test_refusal_does_not_fall_back(self):
+        FakeAPI.stop_reason = "refusal"
+        with self.assertRaises(Declined):
+            self.send()
+        self.assertEqual(self.called(), ["anthropic"])
+
+    def test_all_fail(self):
+        FakeAPI.statuses = {"anthropic": [401], "openai": [401]}
+        with self.assertRaisesRegex(ProviderError, "every provider failed"):
+            self.send()
+
+    def test_no_keys(self):
+        self.setenv(ANTHROPIC_API_KEY="", OPENAI_API_KEY="")
+        with self.assertRaisesRegex(ProviderError, "no API keys"):
+            self.send()
+
+
+if __name__ == "__main__":
+    unittest.main()

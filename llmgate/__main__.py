@@ -1,13 +1,12 @@
 import argparse
 import sys
 
-from . import config
+from . import config, gateway
 from .providers import PROVIDERS, Declined, ProviderError
 
 
 def cmd_ask(args):
-    provider = PROVIDERS[args.provider or "anthropic"]
-    reply = provider.ask([{"role": "user", "content": args.prompt}], args.model)
+    reply = gateway.send([{"role": "user", "content": args.prompt}], args.provider, args.model)
     print(reply.text)
     print(f"[{reply.provider} · {reply.model}]", file=sys.stderr)
 
@@ -18,7 +17,7 @@ def build_parser():
 
     ask = commands.add_parser("ask", help="ask one question")
     ask.add_argument("prompt")
-    ask.add_argument("-p", "--provider", choices=PROVIDERS)
+    ask.add_argument("-p", "--provider", choices=PROVIDERS, help="use only this provider, no fallbacks")
     ask.add_argument("-m", "--model", help="model name (needs --provider)")
     ask.set_defaults(run=cmd_ask)
     return parser
