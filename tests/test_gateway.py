@@ -61,6 +61,7 @@ class GatewayCase(unittest.TestCase):
         self.setenv(
             ANTHROPIC_API_KEY="test", OPENAI_API_KEY="test", OPENROUTER_API_KEY="your-key-here",
             ANTHROPIC_BASE_URL=url, OPENAI_BASE_URL=f"{url}/v1", LLMGATE_ORDER="",
+            LLMGATE_RETRIES="1", LLMGATE_TIMEOUT="5",
         )
 
     def setenv(self, **values):
@@ -115,6 +116,21 @@ class FallbackTests(GatewayCase):
         FakeAPI.statuses = {"anthropic": [401], "openai": [401]}
         with self.assertRaisesRegex(ProviderError, "every provider failed"):
             self.send()
+
+    def test_temporary_error_is_retried(self):
+        FakeAPI.statuses = {"anthropic": [503, 200]}
+        self.assertEqual(self.send().text, "from anthropic")
+        self.assertEqual(self.called(), ["anthropic", "anthropic"])
+
+    def test_falls_back_after_retries_run_out(self):
+        FakeAPI.statuses = {"anthropic": [429]}
+        self.assertEqual(self.send().text, "from openai")
+        self.assertEqual(self.called(), ["anthropic", "anthropic", "openai"])
+
+    def test_bad_key_is_not_retried(self):
+        FakeAPI.statuses = {"anthropic": [401]}
+        self.send()
+        self.assertEqual(self.called(), ["anthropic", "openai"])
 
     def test_no_keys(self):
         self.setenv(ANTHROPIC_API_KEY="", OPENAI_API_KEY="")

@@ -63,7 +63,7 @@ class Provider:
 
 
 def call_anthropic(provider, messages, model):
-    client = anthropic.Anthropic(api_key=provider.key, max_retries=0)
+    client = anthropic.Anthropic(api_key=provider.key, **config.client_options())
     # If the model declines, the API itself may retry on another Claude model
     response = client.beta.messages.create(
         model=model,
@@ -86,7 +86,7 @@ def call_anthropic(provider, messages, model):
 
 def call_openai(provider, messages, model):
     """Works for OpenAI and anything that speaks the same API."""
-    client = openai.OpenAI(api_key=provider.key, base_url=provider.base_url, max_retries=0)
+    client = openai.OpenAI(api_key=provider.key, base_url=provider.base_url, **config.client_options())
     response = client.chat.completions.create(
         model=model, messages=messages, **{provider.limit_param: MAX_TOKENS}
     )
