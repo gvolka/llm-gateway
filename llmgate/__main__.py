@@ -11,6 +11,12 @@ def cmd_ask(args):
     print(f"[{reply.provider} · {reply.model}]", file=sys.stderr)
 
 
+def cmd_providers(args):
+    for number, p in enumerate(gateway.order(), 1):
+        status = "ready" if p.key else f"no key ({p.key_name})"
+        print(f"{number}. {p.name:<11} {p.model:<24} {status}")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="llmgate", description="A small LLM gateway for the command line.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -20,6 +26,9 @@ def build_parser():
     ask.add_argument("-p", "--provider", choices=PROVIDERS, help="use only this provider, no fallbacks")
     ask.add_argument("-m", "--model", help="model name (needs --provider)")
     ask.set_defaults(run=cmd_ask)
+
+    providers = commands.add_parser("providers", help="show the fallback order and which keys are set")
+    providers.set_defaults(run=cmd_providers)
     return parser
 
 
@@ -29,7 +38,7 @@ def main():
         stream.reconfigure(encoding="utf-8", errors="replace")
     parser = build_parser()
     args = parser.parse_args()
-    if args.model and not args.provider:
+    if getattr(args, "model", None) and not args.provider:
         parser.error("--model needs --provider, since model names differ per provider")
     config.load()
     try:
