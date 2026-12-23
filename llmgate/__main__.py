@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from . import config, gateway
+from . import config, gateway, log
 from .providers import PROVIDERS, Declined, ProviderError
 
 
@@ -55,6 +55,17 @@ def cmd_providers(args):
         print(f"{number}. {p.name:<11} {p.model:<24} {status}")
 
 
+def cmd_stats(args):
+    rows = log.summary()
+    if not rows:
+        print("No requests logged yet.")
+        return
+    print(f"{'provider':<11} {'ok':>5} {'failed':>7} {'avg ms':>7} {'tokens in':>10} {'tokens out':>11}")
+    for name, r in rows.items():
+        average = round(r["ms"] / r["ok"]) if r["ok"] else "-"
+        print(f"{name:<11} {r['ok']:>5} {r['failed']:>7} {average:>7} {r['tokens_in']:>10} {r['tokens_out']:>11}")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="llmgate", description="A small LLM gateway for the command line.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -72,6 +83,9 @@ def build_parser():
 
     providers = commands.add_parser("providers", help="show the fallback order and which keys are set")
     providers.set_defaults(run=cmd_providers)
+
+    stats = commands.add_parser("stats", help="summarise the local request log")
+    stats.set_defaults(run=cmd_stats)
     return parser
 
 

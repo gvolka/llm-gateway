@@ -3,13 +3,15 @@ import contextlib
 import io
 import json
 import os
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
 from llmgate import __main__ as cli
-from llmgate import gateway
+from llmgate import gateway, log
 from llmgate.providers import Declined, ProviderError
 
 
@@ -54,6 +56,11 @@ class FakeAPI(BaseHTTPRequestHandler):
 class GatewayCase(unittest.TestCase):
     def setUp(self):
         FakeAPI.statuses, FakeAPI.calls, FakeAPI.stop_reason = {}, [], "end_turn"
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(log, "PATH", Path(folder.name) / "requests.jsonl")
+        patch.start()
+        self.addCleanup(patch.stop)
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeAPI)
         threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(server.server_close)
@@ -157,6 +164,22 @@ class ChatTests(GatewayCase):
         self.setenv(LLMGATE_ORDER="anthropic")
         FakeAPI.statuses = {"anthropic": [401, 200]}
         self.assertEqual(self.chat("one", "two"), [["one"], ["two"]])
+
+
+class LogTests(GatewayCase):
+    def test_counts_successes_and_failures(self):
+        FakeAPI.statuses = {"anthropic": [401]}
+        self.send()
+        rows = log.summary()
+        self.assertEqual((rows["anthropic"]["ok"], rows["anthropic"]["failed"]), (0, 1))
+        self.assertEqual((rows["openai"]["ok"], rows["openai"]["tokens_out"]), (1, 5))
+
+    def test_prompt_and_reply_are_not_logged(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            gateway.send([{"role": "user", "content": "my secret prompt"}])
+        text = log.PATH.read_text(encoding="utf-8")
+        self.assertNotIn("secret", text)
+        self.assertNotIn("from anthropic", text)
 
 
 if __name__ == "__main__":
