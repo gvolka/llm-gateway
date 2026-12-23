@@ -7,7 +7,7 @@ from .providers import PROVIDERS, Declined, ProviderError
 
 def show(reply):
     print(reply.text, flush=True)
-    note = " · cut off at the length limit" if reply.truncated else ""
+    note = " · cut off at the length limit" if reply.truncated else " · cached" if reply.cached else ""
     print(f"[{reply.provider} · {reply.model}{note}]", file=sys.stderr)
 
 
@@ -18,7 +18,8 @@ def cmd_ask(args):
     prompt = "\n\n".join(p.strip() for p in parts if p.strip())
     if not prompt:
         raise ProviderError("nothing to ask, pass a prompt or pipe some text in")
-    show(gateway.send([{"role": "user", "content": prompt}], args.provider, args.model))
+    messages = [{"role": "user", "content": prompt}]
+    show(gateway.send(messages, args.provider, args.model, use_cache=not args.no_cache))
 
 
 def cmd_chat(args):
@@ -60,10 +61,10 @@ def cmd_stats(args):
     if not rows:
         print("No requests logged yet.")
         return
-    print(f"{'provider':<11} {'ok':>5} {'failed':>7} {'avg ms':>7} {'tokens in':>10} {'tokens out':>11}")
+    print(f"{'provider':<11} {'ok':>5} {'failed':>7} {'cached':>7} {'avg ms':>7} {'tokens in':>10} {'tokens out':>11}")
     for name, r in rows.items():
         average = round(r["ms"] / r["ok"]) if r["ok"] else "-"
-        print(f"{name:<11} {r['ok']:>5} {r['failed']:>7} {average:>7} {r['tokens_in']:>10} {r['tokens_out']:>11}")
+        print(f"{name:<11} {r['ok']:>5} {r['failed']:>7} {r['cached']:>7} {average:>7} {r['tokens_in']:>10} {r['tokens_out']:>11}")
 
 
 def build_parser():
@@ -72,6 +73,7 @@ def build_parser():
 
     ask = commands.add_parser("ask", help="ask one question")
     ask.add_argument("prompt", nargs="?", help="the question, piped text is added after it")
+    ask.add_argument("--no-cache", action="store_true", help="always ask again, and don't save the reply")
     ask.set_defaults(run=cmd_ask)
 
     chat = commands.add_parser("chat", help="talk back and forth")

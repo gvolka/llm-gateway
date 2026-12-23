@@ -10,3 +10,6 @@ __pycache__/
 
 # local request log
 logs/
+
+# local cache and counters
+data/

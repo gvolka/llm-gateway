@@ -2,7 +2,7 @@ import os
 import sys
 import time
 
-from . import log
+from . import log, state
 from .providers import PROVIDERS, Declined, ProviderError
 
 
@@ -14,7 +14,15 @@ def order():
     return [PROVIDERS[n] for n in dict.fromkeys(names)] or list(PROVIDERS.values())
 
 
-def attempt(provider, messages, model=None):
+def targets(provider=None, model=None):
+    """List the (provider, model) pairs to try, in order."""
+    if provider:
+        p = PROVIDERS[provider]
+        return [(p, model or p.model)]
+    return [(p, p.model) for p in order()]
+
+
+def attempt(provider, messages, model):
     """Ask one provider and log how it went."""
     start = time.monotonic()
     result = {"ok": False}
@@ -27,24 +35,34 @@ def attempt(provider, messages, model=None):
         raise
     finally:
         ms = round((time.monotonic() - start) * 1000)
-        log.write(provider=provider.name, model=model or provider.model, ms=ms, **result)
+        log.write(provider=provider.name, model=model, ms=ms, **result)
 
 
-def send(messages, provider=None, model=None):
+def send(messages, provider=None, model=None, use_cache=False):
     """Try each provider in order and return the first reply.
 
     Naming a provider turns fallbacks off. A refusal (Declined) is an answer,
     not an outage, so it is not passed on to the next provider.
     """
-    if provider:
-        return attempt(PROVIDERS[provider], messages, model)
+    chosen = targets(provider, model)
+    key = state.cache_key(messages, chosen) if use_cache else None
+    if key and (saved := state.cache_get(key)):
+        log.write(provider=saved.provider, model=saved.model, ok=True, cached=True)
+        return saved
 
-    ready = [p for p in order() if p.key]
+    reply = attempt(chosen[0][0], messages, chosen[0][1]) if provider else first_reply(chosen, messages)
+    if key:
+        state.cache_put(key, reply)
+    return reply
+
+
+def first_reply(chosen, messages):
+    ready = [(p, model) for p, model in chosen if p.key]
     if not ready:
         raise ProviderError("no API keys set, add at least one to .env")
-    for p in ready:
+    for p, model in ready:
         try:
-            return attempt(p, messages)
+            return attempt(p, messages, model)
         except ProviderError as e:
             print(f"[{p.name} failed: {e}]", file=sys.stderr)
     raise ProviderError("every provider failed")

@@ -19,17 +19,18 @@ def write(**entry):
 
 
 def summary():
-    totals = defaultdict(lambda: {"ok": 0, "failed": 0, "ms": 0, "tokens_in": 0, "tokens_out": 0})
+    totals = defaultdict(lambda: {"ok": 0, "failed": 0, "cached": 0, "ms": 0, "tokens_in": 0, "tokens_out": 0})
     if not PATH.exists():
         return {}
     for line in PATH.read_text(encoding="utf-8").splitlines():
         try:
             entry = json.loads(line)
             row = totals[entry["provider"]]
-            row["ok" if entry["ok"] else "failed"] += 1
+            kind = "cached" if entry.get("cached") else "ok" if entry["ok"] else "failed"
+            row[kind] += 1
         except (ValueError, KeyError, TypeError):
             continue  # skip half-written lines
-        if entry["ok"]:
+        if kind == "ok":
             for field in ("ms", "tokens_in", "tokens_out"):
                 row[field] += entry.get(field, 0)
     return dict(totals)

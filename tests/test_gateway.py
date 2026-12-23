@@ -5,13 +5,14 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 from llmgate import __main__ as cli
-from llmgate import gateway, log
+from llmgate import gateway, log, state
 from llmgate.providers import Declined, ProviderError
 
 
@@ -58,9 +59,10 @@ class GatewayCase(unittest.TestCase):
         FakeAPI.statuses, FakeAPI.calls, FakeAPI.stop_reason = {}, [], "end_turn"
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        patch = mock.patch.object(log, "PATH", Path(folder.name) / "requests.jsonl")
-        patch.start()
-        self.addCleanup(patch.stop)
+        for module, name in ((log, "requests.jsonl"), (state, "state.db")):
+            patch = mock.patch.object(module, "PATH", Path(folder.name) / name)
+            patch.start()
+            self.addCleanup(patch.stop)
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeAPI)
         threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(server.server_close)
@@ -69,7 +71,7 @@ class GatewayCase(unittest.TestCase):
         self.setenv(
             ANTHROPIC_API_KEY="test", OPENAI_API_KEY="test", OPENROUTER_API_KEY="your-key-here",
             ANTHROPIC_BASE_URL=url, OPENAI_BASE_URL=f"{url}/v1", LLMGATE_ORDER="",
-            LLMGATE_RETRIES="1", LLMGATE_TIMEOUT="5",
+            LLMGATE_RETRIES="1", LLMGATE_TIMEOUT="5", LLMGATE_CACHE_HOURS="24",
         )
 
     def setenv(self, **values):
@@ -180,6 +182,35 @@ class LogTests(GatewayCase):
         text = log.PATH.read_text(encoding="utf-8")
         self.assertNotIn("secret", text)
         self.assertNotIn("from anthropic", text)
+
+
+class CacheTests(GatewayCase):
+    def test_repeat_is_not_sent_again(self):
+        self.assertFalse(self.send(use_cache=True).cached)
+        again = self.send(use_cache=True)
+        self.assertEqual((again.text, again.cached), ("from anthropic", True))
+        self.assertEqual(self.called(), ["anthropic"])
+        row = log.summary()["anthropic"]
+        self.assertEqual((row["ok"], row["cached"], row["tokens_out"]), (1, 1, 5))
+
+    def test_other_model_is_not_shared(self):
+        self.send(use_cache=True, provider="anthropic")
+        self.send(use_cache=True, provider="anthropic", model="other")
+        self.assertEqual(len(self.called()), 2)
+
+    def test_expired_reply_is_asked_again(self):
+        self.send(use_cache=True)
+        with mock.patch("llmgate.state.time.time", return_value=time.time() + 25 * 3600):
+            self.assertFalse(self.send(use_cache=True).cached)
+
+    def test_can_be_turned_off(self):
+        self.setenv(LLMGATE_CACHE_HOURS="0")
+        self.send(use_cache=True)
+        self.assertFalse(self.send(use_cache=True).cached)
+
+    def test_broken_cache_does_not_lose_the_reply(self):
+        state.PATH.write_text("not a database, just some text that is long enough to be read")
+        self.assertEqual(self.send(use_cache=True).text, "from anthropic")
 
 
 if __name__ == "__main__":

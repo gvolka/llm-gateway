@@ -26,6 +26,7 @@ class Reply:
     input_tokens: int = 0
     output_tokens: int = 0
     truncated: bool = False
+    cached: bool = False
 
 
 @dataclass(frozen=True)
