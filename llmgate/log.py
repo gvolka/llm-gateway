@@ -3,6 +3,7 @@ import json
 from collections import defaultdict
 from datetime import datetime
 
+from . import prices
 from .config import ROOT
 
 PATH = ROOT / "logs" / "requests.jsonl"
@@ -19,9 +20,11 @@ def write(**entry):
 
 
 def summary():
-    totals = defaultdict(lambda: {"ok": 0, "failed": 0, "cached": 0, "ms": 0, "tokens_in": 0, "tokens_out": 0})
+    totals = defaultdict(lambda: {"ok": 0, "failed": 0, "cached": 0, "ms": 0, "tokens_in": 0, "tokens_out": 0,
+                                  "cost": 0.0, "unpriced": set()})
     if not PATH.exists():
         return {}
+    table = prices.load()
     for line in PATH.read_text(encoding="utf-8").splitlines():
         try:
             entry = json.loads(line)
@@ -33,4 +36,10 @@ def summary():
         if kind == "ok":
             for field in ("ms", "tokens_in", "tokens_out"):
                 row[field] += entry.get(field, 0)
+            model = entry.get("model", "unknown")
+            cost = prices.cost(table, model, entry.get("tokens_in", 0), entry.get("tokens_out", 0))
+            if cost is None:
+                row["unpriced"].add(model)
+            else:
+                row["cost"] += cost
     return dict(totals)

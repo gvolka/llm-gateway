@@ -1,0 +1,18 @@
+{
+  "claude-fable-5-2": [8, 40],
+  "claude-opus-5-6": [4, 20],
+  "claude-opus-5-5": [4, 20],
+  "claude-opus-5": [5, 25],
+  "claude-opus-4-8": [5, 25],
+  "claude-sonnet-5-6": [2, 10],
+  "claude-sonnet-5-5": [2, 10],
+  "claude-sonnet-5": [2, 10],
+  "claude-haiku-5-5": [0.1, 0.5],
+  "gpt-6.3-astra": [8, 40],
+  "gpt-6.2-sol": [2, 10],
+  "gpt-6.1-terra": [1, 5],
+  "gpt-6-luna": [0.1, 0.5],
+  "google/gemini-4-carbon": [4, 20],
+  "google/gemini-4-neon": [3, 15],
+  "google/gemini-4-hydrogen": [1.5, 7.5]
+}

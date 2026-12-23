@@ -28,14 +28,15 @@ def attempt(provider, messages, model):
     result = {"ok": False}
     try:
         reply = provider.ask(messages, model)
-        result = {"ok": True, "tokens_in": reply.input_tokens, "tokens_out": reply.output_tokens}
+        # The model that really answered, which decides the price
+        result = {"ok": True, "model": reply.model, "tokens_in": reply.input_tokens, "tokens_out": reply.output_tokens}
         return reply
     except (ProviderError, Declined) as e:
         result["error"] = str(e)
         raise
     finally:
         ms = round((time.monotonic() - start) * 1000)
-        log.write(provider=provider.name, model=model, ms=ms, **result)
+        log.write(**{"provider": provider.name, "model": model, "ms": ms, **result})
 
 
 def send(messages, provider=None, model=None, use_cache=False):

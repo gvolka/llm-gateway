@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from llmgate import __main__ as cli
-from llmgate import gateway, log, state
+from llmgate import gateway, log, prices, state
 from llmgate.providers import Declined, ProviderError
 
 
@@ -211,6 +211,22 @@ class CacheTests(GatewayCase):
     def test_broken_cache_does_not_lose_the_reply(self):
         state.PATH.write_text("not a database, just some text that is long enough to be read")
         self.assertEqual(self.send(use_cache=True).text, "from anthropic")
+
+
+class CostTests(GatewayCase):
+    def test_cost_uses_the_price_table(self):
+        table = {"m": (2.0, 10.0)}
+        self.assertEqual(prices.cost(table, "m", 1_000_000, 100_000), 3.0)
+        self.assertEqual(prices.cost(table, "m-2026-11-02", 1_000_000, 0), 2.0)
+        self.assertEqual(prices.cost(table, "m-20261102", 1_000_000, 0), 2.0)
+        self.assertIsNone(prices.cost(table, "m-pro", 1, 1))
+
+    def test_stats_add_up_and_flag_unknown_models(self):
+        self.send(provider="anthropic", model="claude-opus-5-6")
+        self.send(provider="anthropic", model="mystery")
+        row = log.summary()["anthropic"]
+        self.assertAlmostEqual(row["cost"], (3 * 4 + 5 * 20) / 1_000_000)
+        self.assertEqual(row["unpriced"], {"mystery"})
 
 
 if __name__ == "__main__":
