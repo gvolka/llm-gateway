@@ -2,7 +2,7 @@ import os
 import sys
 import time
 
-from . import log, state
+from . import config, log, state
 from .providers import PROVIDERS, Declined, ProviderError
 
 
@@ -68,11 +68,17 @@ def attempt(provider, messages, model):
         log.write(**{"provider": provider.name, "model": model, "ms": ms, **result})
 
 
-def send(messages, provider=None, model=None, route=None, use_cache=False):
+def next_start():
+    """Which ready provider goes first: always 0 unless balancing is on."""
+    return state.next_turn() if config.number("LLMGATE_BALANCE", 0) else 0
+
+
+def send(messages, provider=None, model=None, route=None, use_cache=False, start=None):
     """Try each provider in order and return the first reply.
 
     Naming a provider turns fallbacks off. A refusal (Declined) is an answer,
-    not an outage, so it is not passed on to the next provider.
+    not an outage, so it is not passed on to the next provider. Pass start to
+    keep the same first provider across calls.
     """
     chosen = targets(provider, model, route)
     key = state.cache_key(messages, chosen) if use_cache else None
@@ -84,18 +90,19 @@ def send(messages, provider=None, model=None, route=None, use_cache=False):
         state.check_rate()
         reply = attempt(chosen[0][0], messages, chosen[0][1])
     else:
-        reply = first_reply(chosen, messages)
+        reply = first_reply(chosen, messages, start)
     if key:
         state.cache_put(key, reply)
     return reply
 
 
-def first_reply(chosen, messages):
+def first_reply(chosen, messages, start=None):
     ready = [(p, model) for p, model in chosen if p.key]
     if not ready:
         raise ProviderError("no API keys set, add at least one to .env")
     state.check_rate()
-    for p, model in ready:
+    first = (next_start() if start is None else start) % len(ready)
+    for p, model in ready[first:] + ready[:first]:
         try:
             return attempt(p, messages, model)
         except ProviderError as e:

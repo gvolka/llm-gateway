@@ -73,7 +73,7 @@ class GatewayCase(unittest.TestCase):
             ANTHROPIC_API_KEY="test", OPENAI_API_KEY="test", OPENROUTER_API_KEY="your-key-here",
             ANTHROPIC_BASE_URL=url, OPENAI_BASE_URL=f"{url}/v1", LLMGATE_ORDER="",
             LLMGATE_RETRIES="1", LLMGATE_TIMEOUT="5", LLMGATE_CACHE_HOURS="24",
-            LLMGATE_MAX_PER_MINUTE="0",
+            LLMGATE_MAX_PER_MINUTE="0", LLMGATE_BALANCE="0",
         )
 
     def setenv(self, **values):
@@ -282,6 +282,28 @@ class RouteTests(GatewayCase):
             self.send(route="bad")
         with self.assertRaisesRegex(ProviderError, "unknown route"):
             self.send(route="nope")
+
+
+class BalanceTests(GatewayCase):
+    def setUp(self):
+        super().setUp()
+        self.setenv(LLMGATE_BALANCE="1")
+
+    def test_takes_turns(self):
+        self.assertEqual([self.send().provider for _ in range(4)], ["anthropic", "openai"] * 2)
+
+    def test_still_falls_back(self):
+        FakeAPI.statuses = {"openai": [401]}
+        self.assertEqual([self.send().provider for _ in range(2)], ["anthropic", "anthropic"])
+        self.assertEqual(self.called(), ["anthropic", "openai", "anthropic"])
+
+    def test_cache_works_whoever_goes_first(self):
+        self.send(use_cache=True)
+        self.assertTrue(self.send(use_cache=True).cached)
+
+    def test_chat_keeps_one_provider(self):
+        ChatTests.chat(self, "one", "two")
+        self.assertEqual(self.called(), ["anthropic", "anthropic"])
 
 
 if __name__ == "__main__":

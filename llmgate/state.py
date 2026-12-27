@@ -13,6 +13,7 @@ PATH = ROOT / "data" / "state.db"
 TABLES = (
     "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, saved REAL, reply TEXT)",
     "CREATE TABLE IF NOT EXISTS requests (time REAL)",
+    "CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, count INTEGER)",
 )
 
 
@@ -73,3 +74,15 @@ def check_rate():
             db.execute("INSERT INTO requests VALUES (?)", (now,))
     except (OSError, sqlite3.Error) as e:
         raise ProviderError(f"can't check the rate limit in {PATH}: {e}") from e
+
+
+def next_turn():
+    """Count up by one each call, starting at 0."""
+    try:
+        with database() as db:
+            db.execute("INSERT OR IGNORE INTO turns VALUES (1, 0)")
+            count = db.execute("SELECT count FROM turns").fetchone()[0]
+            db.execute("UPDATE turns SET count = count + 1")
+        return count
+    except (OSError, sqlite3.Error):
+        return 0  # fall back to the normal order

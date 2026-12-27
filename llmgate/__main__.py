@@ -25,6 +25,7 @@ def cmd_ask(args):
 def cmd_chat(args):
     print("Type a message. /reset starts over, /exit quits.")
     history = []
+    start = gateway.next_start()  # one provider per chat, so it doesn't change mid-conversation
     while True:
         try:
             text = input("> ").strip()
@@ -41,7 +42,7 @@ def cmd_chat(args):
             continue
         turn = history + [{"role": "user", "content": text}]
         try:
-            reply = gateway.send(turn, args.provider, args.model, args.route)
+            reply = gateway.send(turn, args.provider, args.model, args.route, start=start)
         except (ProviderError, Declined) as e:
             # Keep the session alive, and leave the failed message out of the history
             print(f"error: {e}", file=sys.stderr)
