@@ -6,6 +6,33 @@ from . import log, state
 from .providers import PROVIDERS, Declined, ProviderError
 
 
+ROUTE_PREFIX = "LLMGATE_ROUTE_"
+ROUTES = {
+    "cheap": "anthropic:claude-haiku-5-5,openai:gpt-6-luna,openrouter:google/gemini-4-hydrogen",
+    "smart": "anthropic:claude-opus-5-6,openai:gpt-6.3-astra,openrouter:google/gemini-4-carbon",
+}
+
+
+def routes():
+    """Built-in routes, plus any set or changed through LLMGATE_ROUTE_<NAME>."""
+    custom = {k[len(ROUTE_PREFIX):].lower(): v for k, v in os.environ.items()
+              if k.upper().startswith(ROUTE_PREFIX) and v.strip()}
+    return {**ROUTES, **custom}
+
+
+def route_targets(name):
+    known = routes()
+    if name.lower() not in known:
+        raise ProviderError(f"unknown route {name}, use one of: {', '.join(known)}")
+    result = []
+    for item in known[name.lower()].split(","):
+        provider, _, model = item.strip().partition(":")
+        if provider not in PROVIDERS or not model:
+            raise ProviderError(f"route {name}: '{item.strip()}' should look like openai:model-name")
+        result.append((PROVIDERS[provider], model))
+    return result
+
+
 def order():
     names = [n.strip().lower() for n in os.environ.get("LLMGATE_ORDER", "").split(",") if n.strip()]
     unknown = [n for n in names if n not in PROVIDERS]
@@ -14,8 +41,10 @@ def order():
     return [PROVIDERS[n] for n in dict.fromkeys(names)] or list(PROVIDERS.values())
 
 
-def targets(provider=None, model=None):
+def targets(provider=None, model=None, route=None):
     """List the (provider, model) pairs to try, in order."""
+    if route:
+        return route_targets(route)
     if provider:
         p = PROVIDERS[provider]
         return [(p, model or p.model)]
@@ -39,13 +68,13 @@ def attempt(provider, messages, model):
         log.write(**{"provider": provider.name, "model": model, "ms": ms, **result})
 
 
-def send(messages, provider=None, model=None, use_cache=False):
+def send(messages, provider=None, model=None, route=None, use_cache=False):
     """Try each provider in order and return the first reply.
 
     Naming a provider turns fallbacks off. A refusal (Declined) is an answer,
     not an outage, so it is not passed on to the next provider.
     """
-    chosen = targets(provider, model)
+    chosen = targets(provider, model, route)
     key = state.cache_key(messages, chosen) if use_cache else None
     if key and (saved := state.cache_get(key)):
         log.write(provider=saved.provider, model=saved.model, ok=True, cached=True)

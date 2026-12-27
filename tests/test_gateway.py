@@ -152,7 +152,7 @@ class FallbackTests(GatewayCase):
 
 class ChatTests(GatewayCase):
     def chat(self, *lines):
-        args = mock.Mock(provider=None, model=None)
+        args = mock.Mock(provider=None, model=None, route=None)
         with mock.patch("builtins.input", side_effect=[*lines, EOFError]), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             cli.cmd_chat(args)
@@ -259,6 +259,29 @@ class RateLimitTests(GatewayCase):
 
         with ThreadPoolExecutor(8) as pool:
             self.assertEqual(sum(pool.map(one, range(8))), 3)
+
+
+class RouteTests(GatewayCase):
+    def test_route_picks_models_and_falls_back(self):
+        FakeAPI.statuses = {"anthropic": [401]}
+        self.send(route="cheap")
+        self.assertEqual([b["model"] for _, b in FakeAPI.calls], ["claude-haiku-5-5", "gpt-6-luna"])
+
+    def test_haiku_gets_no_refusal_fallback(self):
+        self.send(route="cheap")
+        self.send(route="smart")
+        self.assertEqual(["fallbacks" in b for _, b in FakeAPI.calls], [False, True])
+
+    def test_custom_route(self):
+        self.setenv(LLMGATE_ROUTE_CODE="openai:some/model:batch")
+        self.assertEqual(self.send(route="code").model, "some/model:batch")
+
+    def test_mistakes_are_explained(self):
+        self.setenv(LLMGATE_ROUTE_BAD="openai")
+        with self.assertRaisesRegex(ProviderError, "should look like"):
+            self.send(route="bad")
+        with self.assertRaisesRegex(ProviderError, "unknown route"):
+            self.send(route="nope")
 
 
 if __name__ == "__main__":

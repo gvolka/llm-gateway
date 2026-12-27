@@ -65,13 +65,13 @@ class Provider:
 
 def call_anthropic(provider, messages, model):
     client = anthropic.Anthropic(api_key=provider.key, **config.client_options())
-    # If the model declines, the API itself may retry on another Claude model
+    options = {}
+    if "haiku" not in model:
+        # If the model declines, the API itself may retry on another Claude model.
+        # Haiku has no such fallback.
+        options = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     response = client.beta.messages.create(
-        model=model,
-        max_tokens=MAX_TOKENS,
-        messages=messages,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
+        model=model, max_tokens=MAX_TOKENS, messages=messages, **options
     )
     if response.stop_reason == "refusal":
         raise Declined(f"{provider.name} declined this request")

@@ -19,7 +19,7 @@ def cmd_ask(args):
     if not prompt:
         raise ProviderError("nothing to ask, pass a prompt or pipe some text in")
     messages = [{"role": "user", "content": prompt}]
-    show(gateway.send(messages, args.provider, args.model, use_cache=not args.no_cache))
+    show(gateway.send(messages, args.provider, args.model, args.route, use_cache=not args.no_cache))
 
 
 def cmd_chat(args):
@@ -41,7 +41,7 @@ def cmd_chat(args):
             continue
         turn = history + [{"role": "user", "content": text}]
         try:
-            reply = gateway.send(turn, args.provider, args.model)
+            reply = gateway.send(turn, args.provider, args.model, args.route)
         except (ProviderError, Declined) as e:
             # Keep the session alive, and leave the failed message out of the history
             print(f"error: {e}", file=sys.stderr)
@@ -54,6 +54,9 @@ def cmd_providers(args):
     for number, p in enumerate(gateway.order(), 1):
         status = "ready" if p.key else f"no key ({p.key_name})"
         print(f"{number}. {p.name:<11} {p.model:<24} {status}")
+    print("\nRoutes:")
+    for name, models in gateway.routes().items():
+        print(f"  {name:<8} {models}")
 
 
 def dollars(amount):
@@ -90,8 +93,9 @@ def build_parser():
     for command in (ask, chat):
         command.add_argument("-p", "--provider", choices=PROVIDERS, help="use only this provider, no fallbacks")
         command.add_argument("-m", "--model", help="model name (needs --provider)")
+        command.add_argument("-r", "--route", help="named list of models, such as cheap or smart")
 
-    providers = commands.add_parser("providers", help="show the fallback order and which keys are set")
+    providers = commands.add_parser("providers", help="show the fallback order, keys and routes")
     providers.set_defaults(run=cmd_providers)
 
     stats = commands.add_parser("stats", help="summarise the local request log")
@@ -109,6 +113,8 @@ def main():
     args = parser.parse_args()
     if getattr(args, "model", None) and not args.provider:
         parser.error("--model needs --provider, since model names differ per provider")
+    if getattr(args, "route", None) and args.provider:
+        parser.error("use either --route or --provider, not both")
     config.load()
     try:
         args.run(args)
