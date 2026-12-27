@@ -7,10 +7,13 @@ from contextlib import contextmanager
 from dataclasses import asdict
 
 from .config import ROOT, number
-from .providers import Reply
+from .providers import ProviderError, Reply
 
 PATH = ROOT / "data" / "state.db"
-TABLES = ("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, saved REAL, reply TEXT)",)
+TABLES = (
+    "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, saved REAL, reply TEXT)",
+    "CREATE TABLE IF NOT EXISTS requests (time REAL)",
+)
 
 
 @contextmanager
@@ -52,3 +55,21 @@ def cache_put(key, reply):
             db.execute("REPLACE INTO cache VALUES (?, ?, ?)", (key, time.time(), json.dumps(asdict(reply))))
     except (OSError, sqlite3.Error):
         pass
+
+
+def check_rate():
+    """Count this request, or refuse it if the last minute is already full."""
+    limit = number("LLMGATE_MAX_PER_MINUTE", 30)
+    if not limit:
+        return
+    try:
+        with database() as db:
+            now = time.time()  # read inside the lock, so no other run can be ahead of it
+            db.execute("DELETE FROM requests WHERE time <= ? OR time > ?", (now - 60, now))
+            recent = [t for (t,) in db.execute("SELECT time FROM requests ORDER BY time")]
+            if len(recent) >= limit:
+                wait = int(recent[-limit] + 60 - now) + 1
+                raise ProviderError(f"limit of {limit} requests a minute reached, try again in {wait}s")
+            db.execute("INSERT INTO requests VALUES (?)", (now,))
+    except (OSError, sqlite3.Error) as e:
+        raise ProviderError(f"can't check the rate limit in {PATH}: {e}") from e

@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -72,6 +73,7 @@ class GatewayCase(unittest.TestCase):
             ANTHROPIC_API_KEY="test", OPENAI_API_KEY="test", OPENROUTER_API_KEY="your-key-here",
             ANTHROPIC_BASE_URL=url, OPENAI_BASE_URL=f"{url}/v1", LLMGATE_ORDER="",
             LLMGATE_RETRIES="1", LLMGATE_TIMEOUT="5", LLMGATE_CACHE_HOURS="24",
+            LLMGATE_MAX_PER_MINUTE="0",
         )
 
     def setenv(self, **values):
@@ -227,6 +229,36 @@ class CostTests(GatewayCase):
         row = log.summary()["anthropic"]
         self.assertAlmostEqual(row["cost"], (3 * 4 + 5 * 20) / 1_000_000)
         self.assertEqual(row["unpriced"], {"mystery"})
+
+
+class RateLimitTests(GatewayCase):
+    def test_stops_at_the_limit_and_recovers(self):
+        self.setenv(LLMGATE_MAX_PER_MINUTE="2")
+        self.send()
+        self.send(provider="openai")
+        with self.assertRaisesRegex(ProviderError, "limit of 2 requests a minute"):
+            self.send()
+        self.assertEqual(len(self.called()), 2)
+        with mock.patch("llmgate.state.time.time", return_value=time.time() + 61):
+            self.send()
+
+    def test_cached_replies_do_not_count(self):
+        self.setenv(LLMGATE_MAX_PER_MINUTE="1")
+        self.send(use_cache=True)
+        self.assertTrue(self.send(use_cache=True).cached)
+
+    def test_holds_when_run_in_parallel(self):
+        self.setenv(LLMGATE_MAX_PER_MINUTE="3")
+
+        def one(_):
+            try:
+                state.check_rate()
+                return True
+            except ProviderError:
+                return False
+
+        with ThreadPoolExecutor(8) as pool:
+            self.assertEqual(sum(pool.map(one, range(8))), 3)
 
 
 if __name__ == "__main__":

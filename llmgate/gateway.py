@@ -51,7 +51,11 @@ def send(messages, provider=None, model=None, use_cache=False):
         log.write(provider=saved.provider, model=saved.model, ok=True, cached=True)
         return saved
 
-    reply = attempt(chosen[0][0], messages, chosen[0][1]) if provider else first_reply(chosen, messages)
+    if provider:
+        state.check_rate()
+        reply = attempt(chosen[0][0], messages, chosen[0][1])
+    else:
+        reply = first_reply(chosen, messages)
     if key:
         state.cache_put(key, reply)
     return reply
@@ -61,6 +65,7 @@ def first_reply(chosen, messages):
     ready = [(p, model) for p, model in chosen if p.key]
     if not ready:
         raise ProviderError("no API keys set, add at least one to .env")
+    state.check_rate()
     for p, model in ready:
         try:
             return attempt(p, messages, model)
